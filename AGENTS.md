@@ -302,6 +302,53 @@ Native `beforeprint` regenerates the report, including current validation and
 pricing-source status. A printed chart is captured only after synchronous
 rendering. Accordion controls must remain keyboard accessible and inputs named.
 
+## Weekly automated data refresh
+
+`.github/workflows/data-refresh.yml` runs every Monday 06:00 UTC (and on
+demand via `workflow_dispatch`). `scripts/weekly-refresh.mjs` applies the
+rules below, runs the full validation, and delivers everything through a
+single long-lived `data-refresh` pull request. When validation passes the
+workflow merges the PR itself and dispatches the Pages deploy (`gh workflow
+run pages.yml`) — a `GITHUB_TOKEN` merge does not fire the push event, and
+`workflow_dispatch` is the documented exception. A `GITHUB_TOKEN`-opened PR
+does not trigger `pull_request` CI, which is why validation runs inside the
+weekly workflow (via the shared `.github/actions/validate` composite action,
+also used by `pages.yml`).
+
+**Automatic — applied and auto-merged when validation is green:**
+
+- Price updates for existing model families, including in-family version
+  bumps (newest OpenRouter match wins; `checked` flags and order come from
+  `FAMILIES`).
+- New Pareto operating points for existing curated (model, hardware) pairs.
+- A curated pair with no eligible runs upstream is dropped from `CURATED`
+  (via `refresh-presets.mjs --prune`), noted in the PR body. A human may
+  replace it (e.g. the GLM-5.2 H200 → B300 swap).
+- A family missing from OpenRouter keeps its last snapshot entry instead of
+  failing the refresh. After 3 consecutive missing weeks
+  (`.github/data-refresh-state.json`) it is removed from `FAMILIES`
+  automatically. If that removal PR goes red, the counter effectively pauses
+  until the alignment lands — deliberate, since removals often need test
+  updates.
+
+**Never automatic — reported as candidates in the PR body only:**
+
+- New model families: recent (≤ 90 days) closed-provider models on OpenRouter
+  matching no `FAMILIES` pattern are listed for human intelligence-class
+  curation. Older uncurated models are assumed deliberately excluded.
+- New curated (model, hardware) pairs: eligible InferenceX pairs not in
+  `CURATED` are listed.
+- Weka calls/session reference drift (report-only).
+
+**Tripwires, by design:** the pinned regression constants derive from the
+default preset and the checked-model set, so any default-preset movement or
+cheapest-enabled-API flip fails validation and routes the PR to the manual
+alignment checklist in its body. `scripts/check-default-alignment.mjs`
+(additionally wired into the shared validate action) enforces that the
+hardcoded HTML defaults mirror `DEFAULT_PRESET_ID` — the pinned constants
+alone would miss a concurrency-only change. The refresh scripts keep their
+fail-fast human defaults; `--prune` and `--report` exist for the orchestrator.
+
 ## Skills
 
 - `.claude/skills/commit-push-deploy/SKILL.md` — preflight, commit, push,

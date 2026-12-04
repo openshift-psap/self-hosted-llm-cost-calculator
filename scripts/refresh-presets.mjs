@@ -21,9 +21,17 @@
  * index.html as a snapshot (same pattern as the frontier pricing snapshot).
  *
  * Usage:
- *   node scripts/refresh-presets.mjs          # preview changes (dry run)
- *   node scripts/refresh-presets.mjs --write  # update index.html
- *   node scripts/refresh-presets.mjs --check  # exit 1 if index.html is stale
+ *   node scripts/refresh-presets.mjs                        # preview changes (dry run)
+ *   node scripts/refresh-presets.mjs --write                # update index.html
+ *   node scripts/refresh-presets.mjs --check                # exit 1 if index.html is stale
+ *   node scripts/refresh-presets.mjs --prune                # tolerate dead CURATED entries instead of failing
+ *                                                          #   (with --write, also removes them from this file)
+ *   node scripts/refresh-presets.mjs --report=FILE.json     # also write a machine-readable outcome
+ *
+ * By default a CURATED entry with no eligible runs fails the run (a human
+ * updates CURATED). With --prune the entry is skipped and reported instead,
+ * and removed from CURATED when combined with --write — the weekly data
+ * refresh uses this to drop pairs whose benchmark runs vanished upstream.
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
@@ -32,6 +40,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const INDEX_PATH = path.join(ROOT, 'index.html');
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const API = 'https://inferencex.semianalysis.com';
 
 const START_MARKER = '  // BEGIN SCENARIO_PRESETS';
@@ -52,9 +61,10 @@ const HOURS_PER_MONTH = 730;
 /**
  * Curated preset catalog, restricted to vLLM- and SGLang-family serving
  * stacks. `featured: true` marks the quick-select buttons shown directly in
- * the UI (up to three are used).
+ * the UI (up to three are used). Exported for the weekly refresh's candidate
+ * report; prune edits rewrite this array in place below.
  */
-const CURATED = [
+export const CURATED = [
   { model: 'GLM-5.2', hardware: 'gb200' },
   { model: 'Kimi-K3', hardware: 'tpuv7', featured: true },
   { model: 'Muse-Spark-Open', hardware: 'mi355x', featured: true },
@@ -88,6 +98,25 @@ const round = (n, d = 0) => Number(n.toFixed(d));
 
 function quote(value) {
   return `'${String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+}
+
+const escapeRegExp = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Remove the given CURATED entries from the script's own source text.
+ * Returns the edited source; fails if an entry's line is not found.
+ */
+export function pruneCuratedSource(source, entries) {
+  let next = source;
+  for (const entry of entries) {
+    const line = new RegExp(
+      `^\\s*\\{\\s*model:\\s*'${escapeRegExp(entry.model)}'\\s*,\\s*hardware:\\s*'${escapeRegExp(entry.hardware)}'[^\\n]*\\},\\s*$`,
+      'm',
+    );
+    if (!line.test(next)) fail(`CURATED entry not found for ${entry.model} on ${entry.hardware}`);
+    next = next.replace(line, '');
+  }
+  return next;
 }
 
 async function getJSON(url) {
@@ -281,9 +310,12 @@ function normalizeSnapshot(text) {
 }
 
 async function main() {
-  const args = new Set(process.argv.slice(2));
-  const write = args.has('--write');
-  const check = args.has('--check');
+  const args = process.argv.slice(2);
+  const flags = new Set(args);
+  const write = flags.has('--write');
+  const check = flags.has('--check');
+  const prune = flags.has('--prune');
+  const reportPath = (args.find(a => a.startsWith('--report=')) || '').slice('--report='.length) || null;
 
   const [options, gpuSpecs] = await Promise.all([
     getJSON(`${API}/api/v1/views/options`),
@@ -305,13 +337,19 @@ async function main() {
   };
 
   const presets = [];
+  const deadCurated = [];
   for (const entry of CURATED) {
     const hardwareInfo = hardwareCatalog.get(entry.hardware);
     if (!hardwareInfo) fail(`unknown hardware key ${entry.hardware}. Update CURATED in scripts/refresh-presets.mjs.`);
 
     const rows = (await rowsFor(entry.model)).filter(r => r.hardware === entry.hardware && isSupportedStack(r) && eligible(r));
     if (rows.length === 0) {
-      fail(`no valid vLLM/SGLang agentic-traces run for ${entry.model} on ${entry.hardware}. Update CURATED in scripts/refresh-presets.mjs.`);
+      if (!prune) {
+        fail(`no valid vLLM/SGLang agentic-traces run for ${entry.model} on ${entry.hardware}. Update CURATED in scripts/refresh-presets.mjs.`);
+      }
+      console.error(`warning: no valid run for ${entry.model} on ${entry.hardware}; ${write ? 'dropping it from CURATED' : 'would drop it from CURATED'}`);
+      deadCurated.push(entry);
+      continue;
     }
 
     const row = pickOperatingPoint(rows);
@@ -326,6 +364,21 @@ async function main() {
   const html = await readFile(INDEX_PATH, 'utf8');
   const current = extractBlock(html);
   const stale = normalizeSnapshot(current.text) !== normalizeSnapshot(nextBlock);
+
+  let pruned = false;
+  if (deadCurated.length && write) {
+    await writeFile(SCRIPT_PATH, pruneCuratedSource(await readFile(SCRIPT_PATH, 'utf8'), deadCurated));
+    pruned = true;
+  }
+
+  if (reportPath) {
+    await writeFile(reportPath, JSON.stringify({
+      changed: stale,
+      deadCurated: deadCurated.map(({ model, hardware }) => ({ model, hardware })),
+      pruned,
+      presetCount: presets.length,
+    }, null, 2) + '\n');
+  }
 
   console.log(`Scenario preset snapshot (${today})`);
   for (const p of presets) {

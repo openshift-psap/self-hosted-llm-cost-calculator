@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPreset, eligible, hitRate, nodeSizeFor, paretoFrontier, pickOperatingPoint, totalGpus } from './refresh-presets.mjs';
-import { perMillion, pickModels } from './refresh-pricing.mjs';
+import { readFile } from 'node:fs/promises';
+import { buildPreset, eligible, hitRate, nodeSizeFor, paretoFrontier, pickOperatingPoint, pruneCuratedSource, totalGpus } from './refresh-presets.mjs';
+import { perMillion, pickModels, uncoveredModels } from './refresh-pricing.mjs';
+import { advanceMissingState, ESCALATE_AFTER, pricingLedger, presetLedger, removeFamilies } from './weekly-refresh.mjs';
+import { checkAlignment } from './check-default-alignment.mjs';
 import { createApp } from './test-support.mjs';
 
 const row = (id, throughput, interactivity, extra = {}) => ({
@@ -100,6 +103,111 @@ test('pricing selects the newest closed model in each narrow, provider-contiguou
   assert.throws(() => pickModels({ data: [] }), /no OpenRouter model matched/);
   delete payload.data[4].pricing.prompt;
   assert.throws(() => pickModels(payload), /missing pricing/);
+});
+
+test('pricing keeps a missing family from the snapshot instead of failing', () => {
+  const payload = catalog();
+  const snapshot = pickModels(catalog()).map(m => ({ ...m, checked: !m.checked }));
+  payload.data = payload.data.filter(m => m.id !== 'openai/gpt-1-terra');
+  const models = pickModels(payload, { snapshot });
+  assert.equal(models.length, 12);
+  const kept = models.find(m => m.id === 'openai/gpt-1-terra');
+  assert.equal(kept.missing, 'OpenAI GPT Terra');
+  assert.equal(kept.inputPrice, 4); // snapshot prices preserved verbatim
+  assert.equal(kept.checked, true); // the family's current flag wins over the stale snapshot flag
+  assert.equal(models.filter(m => m.missing).length, 1);
+  assert.throws(() => pickModels({ data: [] }, { snapshot: [] }), /no snapshot entry exists to keep/);
+});
+
+test('uncovered models lists recent closed-provider models outside every family', () => {
+  const payload = catalog();
+  const now = Math.floor(Date.now() / 1000);
+  const extra = (id, created = now) => ({ id, name: `Provider: ${id}`, created, pricing: { prompt: '0.000001', completion: '0.000002' } });
+  payload.data.push(
+    extra('openai/gpt-1-sol-mini'),
+    extra('openai/gpt-1-sol:free'),
+    extra('openai/gpt-1-sol:batch'),
+    extra('mistral/large'),
+    extra('openai/gpt-0-legacy', now - 91 * 86400),
+  );
+  assert.deepEqual(uncoveredModels(payload).map(m => m.id), ['openai/gpt-1-sol-mini']);
+  assert.deepEqual(uncoveredModels(payload, { maxAgeDays: 0 }), []);
+  assert.deepEqual(uncoveredModels({ error: 'bad schema' }), []);
+});
+
+test('pruning removes exactly the dead CURATED entries', () => {
+  const source = [
+    '/** comment */',
+    'export const CURATED = [',
+    "  { model: 'GLM-5.2', hardware: 'h200' },",
+    "  { model: 'GLM-5.2', hardware: 'b200', featured: true },",
+    '];',
+  ].join('\n');
+  const pruned = pruneCuratedSource(source, [{ model: 'GLM-5.2', hardware: 'h200' }]);
+  assert.equal(pruned.includes('h200'), false);
+  assert.equal(pruned.includes("hardware: 'b200'"), true);
+  assert.throws(() => pruneCuratedSource(source, [{ model: 'Nope', hardware: 'x' }]), /CURATED entry not found/);
+});
+
+test('missing-family escalation counts consecutive weeks and resets on recovery', () => {
+  let state = { missingFamilies: {} };
+  for (let week = 1; week < ESCALATE_AFTER; week++) {
+    ({ state } = advanceMissingState(state, ['Anthropic Claude Opus']));
+    assert.equal(state.missingFamilies['Anthropic Claude Opus'], week);
+  }
+  const escalated = advanceMissingState(state, ['Anthropic Claude Opus', 'xAI Grok']);
+  assert.deepEqual(escalated.escalated, ['Anthropic Claude Opus']);
+  assert.equal(escalated.state.missingFamilies['xAI Grok'], 1);
+  assert.equal('Anthropic Claude Opus' in escalated.state.missingFamilies, false);
+  const recovered = advanceMissingState(escalated.state, []);
+  assert.deepEqual(recovered.state.missingFamilies, {});
+  assert.deepEqual(recovered.escalated, []);
+});
+
+test('family removal edits exactly the escalated FAMILIES lines', () => {
+  const source = [
+    'const FAMILIES = [',
+    "  { label: 'Anthropic Claude Opus', pattern: /^anthropic\\/claude-opus-[\\d.]+$/, checked: true },",
+    "  { label: 'OpenAI GPT Sol', pattern: /^openai\\/gpt-[\\d.]+-sol$/, checked: true },",
+    '];',
+  ].join('\n');
+  const next = removeFamilies(source, ['Anthropic Claude Opus']);
+  assert.equal(next.includes('Claude Opus'), false);
+  assert.equal(next.includes('GPT Sol'), true);
+  assert.throws(() => removeFamilies(source, ['Missing Family']), /FAMILIES entry not found/);
+});
+
+test('pricing and preset ledgers describe adds, removes and field changes', () => {
+  const before = [
+    { id: 'a/one', name: 'One', inputPrice: 4, cachedPrice: 0.2, outputPrice: 20, checked: true },
+    { id: 'a/two', name: 'Two', inputPrice: 1, cachedPrice: 0.05, outputPrice: 5, checked: true },
+  ];
+  const after = [
+    { id: 'a/one', name: 'One', inputPrice: 5, cachedPrice: 0.2, outputPrice: 20, checked: true },
+    { id: 'a/three', name: 'Three', inputPrice: 1, cachedPrice: 0.05, outputPrice: 5, checked: true },
+  ];
+  const lines = pricingLedger(before, after).join('\n');
+  assert.match(lines, /One.*input \$4 → \$5/);
+  assert.match(lines, /Two → Three/);
+
+  const presetBefore = [{ id: 'p1', label: 'P1', values: { concurrency: 32, totalGoodput: 100 } }];
+  const presetAfter = [
+    { id: 'p1', label: 'P1', values: { concurrency: 64, totalGoodput: 100 } },
+    { id: 'p2', label: 'P2', values: {} },
+  ];
+  const presetLines = presetLedger(presetBefore, presetAfter).join('\n');
+  assert.match(presetLines, /concurrency 32 → 64/);
+  assert.doesNotMatch(presetLines, /totalGoodput/);
+  assert.match(presetLines, /P2.*added/);
+});
+
+test('default-preset alignment check catches drift between HTML defaults and the preset', async () => {
+  const html = await readFile('index.html', 'utf8');
+  assert.equal(checkAlignment(html).ok, true);
+  const drifted = html.replace(/(id="avgIsl"[^>]*value=")\d+(")/, '$1999999$2');
+  const bad = checkAlignment(drifted);
+  assert.equal(bad.ok, false);
+  assert.ok(bad.mismatches.some(m => m.includes('avgIsl')));
 });
 
 test('browser and maintenance script agree on missing/invalid cached-price policy', async t => {

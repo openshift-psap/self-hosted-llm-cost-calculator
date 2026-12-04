@@ -24,16 +24,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
-      - run: npm test
-      - name: Verify locale-independent assertions
-        run: node scripts/test-calculations.mjs
-        env:
-          LANG: de_DE.UTF-8
-          LC_ALL: de_DE.UTF-8
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser
-      - run: npm run check:snapshots
+      - uses: ./.github/actions/validate
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

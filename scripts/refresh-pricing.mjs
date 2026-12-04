@@ -6,9 +6,15 @@
  * (by the API's `created` timestamp) and records its current list prices.
  *
  * Usage:
- *   node scripts/refresh-pricing.mjs          # preview changes (dry run)
- *   node scripts/refresh-pricing.mjs --write  # update index.html
- *   node scripts/refresh-pricing.mjs --check  # exit 1 if index.html is stale
+ *   node scripts/refresh-pricing.mjs                        # preview changes (dry run)
+ *   node scripts/refresh-pricing.mjs --write                # update index.html
+ *   node scripts/refresh-pricing.mjs --check                # exit 1 if index.html is stale
+ *   node scripts/refresh-pricing.mjs --report=FILE.json     # also write a machine-readable outcome
+ *
+ * A family whose model is gone from OpenRouter keeps its existing snapshot
+ * entry (with a warning) instead of failing, so one upstream gap cannot
+ * delete a model from the comparison. The weekly refresh escalates repeated
+ * misses to removal.
  */
 
 import { readFile, writeFile } from 'node:fs/promises';
@@ -71,17 +77,32 @@ function displayName(model) {
   return String(model.name || model.id).replace(/^[^:]+:\s*/, '').trim();
 }
 
-export function pickModels(payload) {
+/**
+ * Provider prefixes of the curated closed-API families, derived from the
+ * FAMILIES patterns. Used to flag closed-provider models that match no
+ * family — candidates for a human-curated FAMILIES addition.
+ */
+const CLOSED_PROVIDER_PREFIXES = [...new Set(FAMILIES.map(f => f.pattern.source.split('\\/')[0].replace(/^\^/, '') + '/'))];
+
+export function pickModels(payload, { snapshot = [] } = {}) {
   const models = payload?.data || payload;
   if (!Array.isArray(models)) fail('unexpected OpenRouter response: missing data array');
 
-  return FAMILIES.map(family => {
+  return FAMILIES.map((family, index) => {
     const candidates = models
       .filter(m => family.pattern.test(m.id))
       .sort((a, b) => (Number(b.created) || 0) - (Number(a.created) || 0));
 
     if (candidates.length === 0) {
-      fail(`no OpenRouter model matched ${family.label} (${family.pattern}). Update FAMILIES in scripts/refresh-pricing.mjs.`);
+      // The family's model is gone from OpenRouter (discontinued, or renamed
+      // out of the pattern). Keep the existing snapshot entry so a single
+      // upstream gap cannot delete a model from the comparison; the weekly
+      // refresh escalates to removal after repeated misses.
+      const kept = snapshot.find(m => family.pattern.test(m.id)) ?? snapshot[index];
+      if (!kept) {
+        fail(`no OpenRouter model matched ${family.label} (${family.pattern}) and no snapshot entry exists to keep. Update FAMILIES in scripts/refresh-pricing.mjs.`);
+      }
+      return { id: kept.id, name: kept.name, inputPrice: kept.inputPrice, cachedPrice: kept.cachedPrice, outputPrice: kept.outputPrice, checked: family.checked, missing: family.label };
     }
 
     const model = candidates[0];
@@ -103,6 +124,24 @@ export function pickModels(payload) {
       created: Number(model.created) || 0,
     };
   });
+}
+
+/**
+ * Closed-provider models on OpenRouter that match no curated family.
+ * Restricted to models created within the window: the list is a weekly
+ * advisory of genuinely new models for human FAMILIES curation, not a roster
+ * of every historical model a provider still serves.
+ */
+export function uncoveredModels(payload, { maxAgeDays = 90 } = {}) {
+  const models = payload?.data || payload;
+  if (!Array.isArray(models)) return [];
+  const cutoff = Date.now() / 1000 - maxAgeDays * 86400;
+  return models
+    .filter(m => typeof m?.id === 'string' && !m.id.includes(':free') && !m.id.includes(':batch'))
+    .filter(m => Number(m.created) > cutoff)
+    .filter(m => CLOSED_PROVIDER_PREFIXES.some(prefix => m.id.startsWith(prefix)))
+    .filter(m => !FAMILIES.some(family => family.pattern.test(m.id)))
+    .map(m => ({ id: m.id, name: displayName(m) }));
 }
 
 function renderBlock(models, today) {
@@ -131,6 +170,13 @@ function extractBlock(html) {
   return { start, end: end + END_MARKER.length, text: html.slice(start, end + END_MARKER.length) };
 }
 
+/** The FRONTIER_MODELS array currently baked into index.html. */
+export function parseSnapshot(html) {
+  const match = html.match(/const FRONTIER_MODELS = (\[[\s\S]*?\]);/);
+  if (!match) fail('index.html is missing the FRONTIER_MODELS array');
+  return new Function(`return ${match[1]}`)();
+}
+
 function normalizeSnapshot(text) {
   return text.replace(/^  \/\/ Snapshot: \d{4}-\d{2}-\d{2}$/m, '  // Snapshot: YYYY-MM-DD');
 }
@@ -140,9 +186,11 @@ function formatPrice(n, decimals = 2) {
 }
 
 async function main() {
-  const args = new Set(process.argv.slice(2));
-  const write = args.has('--write');
-  const check = args.has('--check');
+  const args = process.argv.slice(2);
+  const flags = new Set(args);
+  const write = flags.has('--write');
+  const check = flags.has('--check');
+  const reportPath = (args.find(a => a.startsWith('--report=')) || '').slice('--report='.length) || null;
 
   const response = await fetch(MODELS_URL, {
     headers: { Accept: 'application/json' },
@@ -151,13 +199,26 @@ async function main() {
   if (!response.ok) fail(`OpenRouter returned HTTP ${response.status}`);
 
   const payload = await response.json();
-  const models = pickModels(payload);
+  const html = await readFile(INDEX_PATH, 'utf8');
+  const models = pickModels(payload, { snapshot: parseSnapshot(html) });
+  const missingFamilies = models.filter(m => m.missing).map(m => ({ label: m.missing, keptId: m.id }));
   const today = new Date().toISOString().slice(0, 10);
   const nextBlock = renderBlock(models, today);
 
-  const html = await readFile(INDEX_PATH, 'utf8');
   const current = extractBlock(html);
   const stale = normalizeSnapshot(current.text) !== normalizeSnapshot(nextBlock);
+
+  for (const { label, keptId } of missingFamilies) {
+    console.error(`warning: no OpenRouter model matched ${label}; keeping snapshot entry ${keptId}`);
+  }
+
+  if (reportPath) {
+    await writeFile(reportPath, JSON.stringify({
+      changed: stale,
+      missingFamilies,
+      candidates: uncoveredModels(payload),
+    }, null, 2) + '\n');
+  }
 
   console.log(`Frontier pricing snapshot (${today})`);
   for (const m of models) {

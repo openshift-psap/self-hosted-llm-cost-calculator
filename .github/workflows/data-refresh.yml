@@ -1,0 +1,121 @@
+name: Weekly data refresh
+
+# Applies the data-refresh rules from scripts/weekly-refresh.mjs (see AGENTS.md,
+# "Weekly automated data refresh") and delivers them through a single
+# data-refresh PR. When validation passes the PR is merged and the Pages
+# deploy dispatched from here: a GITHUB_TOKEN merge does not fire the push
+# event, and workflow_dispatch is the documented exception.
+
+on:
+  schedule:
+    - cron: '0 6 * * 1' # Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: data-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    # ubuntu-latest resolves to 26.04, where Playwright cannot install
+    # browser dependencies; pin until a Playwright release supports it.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Apply refresh rules
+        run: node scripts/weekly-refresh.mjs --write --body="$RUNNER_TEMP/pr-body.md"
+
+      - name: Detect changes
+        id: changes
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing to refresh; no pull request needed." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Validate
+        id: validate
+        if: steps.changes.outputs.changed == 'true'
+        uses: ./.github/actions/validate
+        continue-on-error: true
+
+      - name: Record validation outcome in the pull-request body
+        if: steps.changes.outputs.changed == 'true'
+        run: |
+          if [ "${{ steps.validate.outcome }}" = "success" ]; then
+            printf '\n## Validation\n\nAll checks passed. This pull request is eligible for automatic merge and deploy.\n' >> "$RUNNER_TEMP/pr-body.md"
+          else
+            cat >> "$RUNNER_TEMP/pr-body.md" <<'EOF'
+
+          ## Validation FAILED — manual alignment needed
+
+          The full preflight (node suites, locale run, browser suite, snapshot
+          checks, default-preset alignment) failed. Common causes:
+
+          - The default preset's operating point changed — realign the hardcoded
+            HTML input values, the pinned constants in scripts/test-calculations.mjs,
+            the README worked example and the browser test expectations.
+          - A price change flipped the cheapest enabled API — update the verdict
+            assertions in scripts/test-calculations.mjs.
+          - An escalated family removal dropped a model referenced by name in tests.
+
+          Re-run locally with `npm ci && npm test && npm run test:browser && npm run check:snapshots`.
+          Transient upstream API outages can also fail the snapshot checks — re-run
+          this workflow before assuming real breakage.
+          EOF
+          fi
+
+      - name: Update the refresh pull request
+        if: steps.changes.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B data-refresh
+          git add -- index.html scripts/refresh-pricing.mjs scripts/refresh-presets.mjs
+          if [ -f .github/data-refresh-state.json ]; then
+            git add -- .github/data-refresh-state.json
+          fi
+          git commit -m "Weekly data refresh ($(date -u +%F))"
+          git push --force origin data-refresh
+          TITLE="Weekly data refresh ($(date -u +%F))"
+          if [ "$(gh pr view data-refresh --json state --jq .state 2>/dev/null)" = "OPEN" ]; then
+            gh pr edit data-refresh --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md"
+          else
+            gh pr create --base main --head data-refresh --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md" \
+              || gh pr edit data-refresh --title "$TITLE" --body-file "$RUNNER_TEMP/pr-body.md"
+          fi
+
+      - name: Merge and deploy
+        if: steps.changes.outputs.changed == 'true' && steps.validate.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr merge data-refresh --merge
+          SHA=$(gh pr view data-refresh --json mergeCommit --jq .mergeCommit.oid)
+          echo "Merged as $SHA; dispatching the Pages deploy."
+          gh workflow run pages.yml --ref main
+          RUN_ID=""
+          for _ in $(seq 1 30); do
+            RUN_ID=$(gh run list --workflow pages.yml --branch main --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)
+            [ -n "$RUN_ID" ] && [ "$RUN_ID" != "null" ] && break
+            sleep 10
+          done
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "Could not find the deploy run for $SHA"; exit 1
+          fi
+          gh run watch "$RUN_ID" --exit-status
+          echo "Deployed $SHA successfully." >> "$GITHUB_STEP_SUMMARY"

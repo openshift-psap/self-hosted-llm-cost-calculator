@@ -601,6 +601,13 @@ finish with `success`, and the live page should return HTTP 200 and match the
 committed HTML. See `.claude/skills/commit-push-deploy/SKILL.md` for the
 preflight, commit, watch, and live-site verification workflow.
 
+Data snapshots refresh themselves: `.github/workflows/data-refresh.yml` runs
+weekly (Mondays 06:00 UTC), applies the refresh rules, and delivers them
+through a single auto-merged `data-refresh` pull request when validation
+passes. New model families, new curated benchmark pairs and Weka reference
+changes stay human decisions — the PR body lists them as candidates. See
+"Weekly automated data refresh" in AGENTS.md for the full rule set.
+
 ## Tech stack
 
 Single HTML file, no build step. Uses Chart.js 4.x and the Archivo / IBM Plex

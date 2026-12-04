@@ -1,0 +1,28 @@
+name: 'Validate'
+description: >-
+  Offline + browser validation shared by the Pages deploy and the weekly data
+  refresh: node suites, German-locale run, real-Chromium browser suite,
+  snapshot freshness and default-preset alignment.
+  Requires actions/checkout and actions/setup-node (Node 22, npm cache) first.
+runs:
+  using: composite
+  steps:
+    - run: npm ci
+      shell: bash
+    - run: npm test
+      shell: bash
+    - name: Verify locale-independent assertions
+      run: node scripts/test-calculations.mjs
+      shell: bash
+      env:
+        LANG: de_DE.UTF-8
+        LC_ALL: de_DE.UTF-8
+    - run: npx playwright install --with-deps chromium
+      shell: bash
+    - run: npm run test:browser
+      shell: bash
+    - run: npm run check:snapshots
+      shell: bash
+    - name: Verify hardcoded defaults mirror the default preset
+      run: node scripts/check-default-alignment.mjs
+      shell: bash
