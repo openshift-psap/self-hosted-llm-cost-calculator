@@ -15,7 +15,9 @@ concurrency:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    # ubuntu-latest now resolves to 26.04, which Playwright cannot install
+    # browser dependencies on; pin until a Playwright release supports it.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
