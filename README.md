@@ -120,7 +120,7 @@ blended/M = uncached input fraction × input price
 
 Cached input tokens are charged at the (cheaper) cached rate rather than being
 free. This matters because agentic workloads with high cache hit rates
-(e.g., 92.8% for the default GLM-5.2 run) dramatically reduce the effective
+(e.g., 73.9% for the default GLM-5.2 run) dramatically reduce the effective
 frontier cost — a naive comparison using list prices overstates the frontier
 cost.
 
@@ -219,26 +219,26 @@ Using the default GLM-5.2 B200 preset and its default demand assumptions:
 
 | Quantity | Value |
 |---|---:|
-| Fleet | 1 node × 8 B200 = 8 GPUs |
-| Monthly fleet cost | $21,608 |
-| Annual TCO | $259,296 |
-| Total goodput | 160,111 tok/s |
-| Annual capacity | 5,052.7B tokens |
-| Self-hosted at 100% | $0.0513/M |
-| Tokens per call | 155,205 ISL + 997 OSL = 156,202 |
-| Input / output fractions | 99.36% / 0.64% |
-| Cache hit rate | 92.8% |
-| Uncached / cached input fractions | 7.15% / 92.21% |
+| Fleet | 2 nodes × 8 B200 = 16 GPUs |
+| Monthly fleet cost | $43,216 |
+| Annual TCO | $518,592 |
+| Total goodput | 319,205 tok/s |
+| Annual capacity | 10,073.3B tokens |
+| Self-hosted at 100% | $0.0515/M |
+| Tokens per call | 132,159 ISL + 994 OSL = 133,153 |
+| Input / output fractions | 99.25% / 0.75% |
+| Cache hit rate | 73.9% |
+| Uncached / cached input fractions | 25.91% / 73.35% |
 | Calls/user/day | 1 session × 251.47 calls = 251.47 |
-| Monthly demand (200 users, 22 days) | 172.83B tokens |
-| Monthly capacity | 421.06B tokens |
-| Average utilization | 41.0% |
-| Self-hosted at demand | $0.1250/M → **$0.13/M** |
-| Cheapest enabled API (GPT-6.1 Terra) | 7.15% × $1.00 + 92.21% × $0.050 + 0.64% × $5.00 = **$0.15/M** |
-| Terra breakeven | 34.3% utilization |
-| Terra monthly bill at this demand | $25,848 |
+| Monthly demand (200 users, 22 days) | 147.33B tokens |
+| Monthly capacity | 839.45B tokens |
+| Average utilization | 17.6% |
+| Self-hosted at demand | $0.2933/M → **$0.29/M** |
+| Cheapest enabled API (GPT-6.1 Terra) | 25.91% × $1.00 + 73.35% × $0.050 + 0.75% × $5.00 = **$0.33/M** |
+| Terra breakeven | 15.5% utilization |
+| Terra monthly bill at this demand | $49,068 |
 
-At 41% average utilization this deployment is above the Terra breakeven, so
+At 17.6% average utilization this deployment is above the Terra breakeven, so
 self-hosting is cheaper per token; the fleet bill is also lower than the API
 bill at the same demand.
 
@@ -342,14 +342,14 @@ illustrative custom deployment:
 
 | Parameter | Default | Source |
 |---|---|---|
-| GPU nodes | 1 node × 8 B200 | InferenceX run topology |
+| GPU nodes | 2 nodes × 8 B200 | InferenceX run topology |
 | Cost/node/month | $21,608 | InferenceX rental $3.70/GPU-hr × 730 h × 8 GPUs |
-| Total goodput | 160,111 tok/s | InferenceX `total_tput_tps` (measured, input + output) |
-| Cache hit rate | 92.8% | `server_gpu_cache_hit_rate` from the same run |
-| Avg ISL | 155,205 tokens | `mean_input_tokens` from the same run |
-| Avg OSL | 997 tokens | `mean_output_tokens_actual` from the same run |
-| Output tok/s per user | 98.3 | `median_intvty` from the same run |
-| Concurrency | 32 | run `conc` |
+| Total goodput | 319,205 tok/s | InferenceX `total_tput_tps` (measured, input + output) |
+| Cache hit rate | 73.9% | `server_gpu_cache_hit_rate` from the same run |
+| Avg ISL | 132,159 tokens | `mean_input_tokens` from the same run |
+| Avg OSL | 994 tokens | `mean_output_tokens_actual` from the same run |
+| Output tok/s per user | 91.7 | `median_intvty` from the same run |
+| Concurrency | 64 | run `conc` |
 
 Demand keeps its usage assumptions (200 users, one session/user/day, 251.47
 model calls/session, 22 working days) — presets never change them.
@@ -542,7 +542,7 @@ Each preset fills the infrastructure, workload-shape, and serving-performance
 fields from one benchmark run. The provenance caption shows precision,
 disaggregation, concurrency, per-user interactivity, run date, a link to the
 run, and the node-cost derivation. The baked snapshot currently contains 23
-presets (snapshot date 2026-11-02).
+presets (snapshot date 2026-12-04).
 
 > **Node cost source:** the rental $/GPU-hour rates come from the InferenceX
 > hardware catalog (`GET /api/v1/views/options`, `costPerHour.r` — the rental
@@ -565,7 +565,7 @@ the maintenance script rejects incomplete pricing. User price edits are preserve
 when the background request completes.
 
 The table below is the offline fallback baked into `index.html`, refreshed on
-**2026-10-31**. Prices are USD per 1M tokens. Only closed frontier APIs are
+**2026-12-04**. Prices are USD per 1M tokens. Only closed frontier APIs are
 listed — open-weight models (DeepSeek, Kimi, GLM, Qwen, ...) are excluded from
 the comparison, since self-hosting them is exactly what this calculator
 evaluates.
@@ -574,12 +574,12 @@ evaluates.
 |---|---:|---:|---:|
 | Claude Opus 5.5 | $4.00 | $0.20 | $20.00 |
 | Claude Sonnet 5.5 | $2.00 | $0.10 | $10.00 |
-| Claude Fable 5.1 | $10.00 | $0.25 | $50.00 |
+| Claude Fable 5.2 | $8.00 | $0.20 | $40.00 |
 | Claude Haiku 5.5 | $0.10 | $0.01 | $0.50 |
-| GPT-6.1 Sol | $2.00 | $0.10 | $10.00 |
+| GPT-6.2 Sol | $2.00 | $0.10 | $10.00 |
 | GPT-6.1 Terra | $1.00 | $0.05 | $5.00 |
-| GPT-6.1 Sol Pro | $2.00 | $0.10 | $10.00 |
-| Gemini 4 Argon | $2.00 | $0.10 | $10.00 |
+| GPT-6.2 Sol Pro | $2.00 | $0.10 | $10.00 |
+| Gemini 4 Argon | $4.00 | $0.20 | $20.00 |
 | Gemini 3.8 Flash | $0.83 | $0.083 | $4.13 |
 | Grok 4.7 | $2.00 | $0.50 | $6.00 |
 | Nova Premier 1.0 | $2.50 | $0.625 | $12.50 |

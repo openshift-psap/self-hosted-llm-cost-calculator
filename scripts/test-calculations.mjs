@@ -5,28 +5,28 @@ import { createApp, flush } from './test-support.mjs';
 
 const near = (actual, expected) => assert(Math.abs(actual - expected) <= Math.max(1e-9, Math.abs(expected) * 1e-12), `${actual} != ${expected}`);
 const referenceModel = { id: 'test/reference', name: 'Reference API', inputPrice: 4, cachedPrice: 0.2, outputPrice: 20, checked: true };
-const monthlyDemand = 172832514536;
-const monthlyCost = 21608;
+const monthlyDemand = 147329533604;
+const monthlyCost = 43216;
 
 test('independent financial reference: cost, capacity, blend, bill, breakeven and curve', async t => {
   const app = await createApp(t);
   const r = app.calculateScenario(app.defaults, [referenceModel]);
   assert.equal(r.valid, true);
-  near(r.annualTco, 259296);
+  near(r.annualTco, 518592);
   near(r.monthlyCost, monthlyCost);
-  near(r.annualTotalTokens, 5052718893600);
-  near(r.monthlySupply, 421059907800);
+  near(r.annualTotalTokens, 10073343708000);
+  near(r.monthlySupply, 839445309000);
   near(r.monthlySupply * 12, r.annualTotalTokens);
   near(r.monthlyDemand, monthlyDemand);
-  near(r.costPerMAt100, 259296 / 5052718.8936);
-  near(r.costAtDerivedUtil, monthlyCost / 172832.514536);
-  near(r.derivedUtil, monthlyDemand / 421059907800 * 100);
-  near(r.frontierResults[0].blended, 0.5982323401749019);
-  near(r.frontierResults[0].monthlyFrontierCost, 0.5982323401749019 * monthlyDemand / 1e6);
-  near(r.frontierResults[0].breakeven, (259296 / 5052718.8936) / 0.5982323401749019 * 100);
+  near(r.costPerMAt100, 518592 / 10073343.708);
+  near(r.costAtDerivedUtil, monthlyCost / 147329.533604);
+  near(r.derivedUtil, monthlyDemand / 839445309000 * 100);
+  near(r.frontierResults[0].blended, 1.3322050288014535);
+  near(r.frontierResults[0].monthlyFrontierCost, 1.3322050288014535 * monthlyDemand / 1e6);
+  near(r.frontierResults[0].breakeven, (518592 / 10073343.708) / 1.3322050288014535 * 100);
   assert.equal(r.selfHostedCosts.length, 100);
-  near(r.selfHostedCosts[0], 259296 / 50527.188936);
-  near(r.selfHostedCosts[49], 259296 / 2526359.4468);
+  near(r.selfHostedCosts[0], 518592 / 100733.43708);
+  near(r.selfHostedCosts[49], 518592 / 5036671.854);
   near(r.selfHostedCosts[99], r.costPerMAt100);
 });
 
@@ -47,20 +47,20 @@ test('usage scaling, speed independence, capacity independence and cache-only bi
     near(r.monthlyDemand, monthlyDemand);
     near(r.costAtDerivedUtil, baseline.costAtDerivedUtil);
   }
-  const capacity = calc({ totalGoodput: 320222 });
+  const capacity = calc({ totalGoodput: 638410 });
   near(capacity.derivedUtil, baseline.derivedUtil / 2);
   near(capacity.costPerMAt100, baseline.costPerMAt100 / 2);
   near(capacity.costAtDerivedUtil, baseline.costAtDerivedUtil);
   near(capacity.frontierResults[0].monthlyFrontierCost, baseline.frontierResults[0].monthlyFrontierCost);
-  for (const [cacheHitRate, blended] of [[0, 4.102124172545806], [100, 0.326378663525435]]) {
+  for (const [cacheHitRate, blended] of [[0, 4.1194415446891925], [100, 0.3478089115528753]]) {
     const r = calc({ cacheHitRate });
     near(r.monthlyDemand, monthlyDemand);
     near(r.monthlySupply, baseline.monthlySupply);
     near(r.costPerMAt100, baseline.costPerMAt100);
     near(r.frontierResults[0].blended, blended);
   }
-  near(calc({ avgOsl: 1000 }).monthlyDemand, 172835833940);
-  near(calc({ avgIsl: 60000 }).monthlyDemand, 67491228596);
+  near(calc({ avgOsl: 1000 }).monthlyDemand, 147336172412);
+  near(calc({ avgIsl: 60000 }).monthlyDemand, 67487909192);
 });
 
 test('zero demand, zero capacity, exact capacity and overload are distinct', async t => {
@@ -125,7 +125,7 @@ test('both pinned Weka references change only calls/session', async t => {
     buttons[index].click();
     assert.equal(Number(app.$('callsPerSession').value), expected);
     for (const [el, value] of before) if (el.id !== 'callsPerSession') assert.equal(el.value, value, el.id);
-    near(app.compute().monthlyDemand, 200 * 0.5 * expected * 22 * 156202);
+    near(app.compute().monthlyDemand, 200 * 0.5 * expected * 22 * 133153);
   }
 });
 
@@ -177,7 +177,7 @@ test('at-a-glance verdict reflects demand, capacity and model selection states',
   assert.match(app.$('verdictBills').textContent, /^\$/);
   assert.match(app.$('verdictBillsSub').textContent, /^vs \$/);
   assert.match(app.$('verdictBillsSub').textContent, /cheapest API/);
-  assert.match(app.$('verdictUtil').textContent, /^41[.,]0%/);
+  assert.match(app.$('verdictUtil').textContent, /^17[.,]6%/);
 
   app.set('numUsers', 20);
   assert.match(verdict(), /is less expensive/);
@@ -250,10 +250,10 @@ test('real DOM pricing edits, accordion state and checkbox selection affect outp
   expand.click();
   assert.equal(expand.getAttribute('aria-expanded'), 'true');
   for (const [field, value] of Object.entries({ inputPrice: 4, cachedPrice: 0.2, outputPrice: 20 })) app.set(`price-0-${field}`, value);
-  near(app.compute().frontierResults[0].blended, 0.5982323401749019);
+  near(app.compute().frontierResults[0].blended, 1.3322050288014535);
   app.set('price-0-cachedPrice', 1);
-  near(app.compute().frontierResults[0].blended, 1.3358937785687766);
-  assert.equal(app.$('blended-0').textContent, `$${(1.3358937785687766).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/M`);
+  near(app.compute().frontierResults[0].blended, 1.918991663725188);
+  assert.equal(app.$('blended-0').textContent, `$${(1.918991663725188).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/M`);
   const checkboxes = [...doc.querySelectorAll('.frontier-list input[type="checkbox"]')];
   assert.equal(checkboxes.length, app.models.length);
   checkboxes.forEach(cb => { if (cb.checked) cb.click(); });

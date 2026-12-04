@@ -156,7 +156,7 @@ are native `<details>` accordions, open by default. Validation messages live in
 a standalone alert block above them rather than inside the model section.
 
 The page opens on the `glm-5-2-b200` preset (`DEFAULT_PRESET_ID`): GLM-5.2 on
-one 8×B200 node. The hardcoded HTML values mirror that preset so the first paint
+two 8×B200 nodes. The hardcoded HTML values mirror that preset so the first paint
 does not flash stale defaults. Scenario presets sit in the header to the right
 of the title (featured quick-select tabs plus the full dropdown); the
 provenance caption stays in the Self-Hosted model section.
