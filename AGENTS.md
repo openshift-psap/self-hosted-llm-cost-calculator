@@ -310,10 +310,15 @@ rules below, runs the full validation, and delivers everything through a
 single long-lived `data-refresh` pull request. When validation passes the
 workflow merges the PR itself and dispatches the Pages deploy (`gh workflow
 run pages.yml`) — a `GITHUB_TOKEN` merge does not fire the push event, and
-`workflow_dispatch` is the documented exception. A `GITHUB_TOKEN`-opened PR
-does not trigger `pull_request` CI, which is why validation runs inside the
+`workflow_dispatch` is the documented exception. Validation runs inside the
 weekly workflow (via the shared `.github/actions/validate` composite action,
-also used by `pages.yml`).
+also used by `pages.yml`): a `GITHUB_TOKEN`-opened PR does create a
+`pull_request` event, but its `pages.yml` run is a zero-job stub that fails
+with "workflow file issue" — an expected artifact of the GITHUB_TOKEN event
+suppression, not a real validation failure. Expect a red X on the merged
+weekly PR's checks; the weekly run's own validate step is the real gate.
+Human-opened PRs validate normally. The Pages deploy step retries its
+dispatch, because Pages deployments fail transiently.
 
 **Automatic — applied and auto-merged when validation is green:**
 

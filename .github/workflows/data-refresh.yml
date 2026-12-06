@@ -107,15 +107,29 @@ jobs:
           gh pr merge data-refresh --merge
           SHA=$(gh pr view data-refresh --json mergeCommit --jq .mergeCommit.oid)
           echo "Merged as $SHA; dispatching the Pages deploy."
-          gh workflow run pages.yml --ref main
-          RUN_ID=""
-          for _ in $(seq 1 30); do
-            RUN_ID=$(gh run list --workflow pages.yml --branch main --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)
-            [ -n "$RUN_ID" ] && [ "$RUN_ID" != "null" ] && break
-            sleep 10
+          # Pages deployments fail transiently ("Deployment failed, try again
+          # later"); retry the dispatch instead of failing the weekly run.
+          DEPLOYED=0
+          for attempt in 1 2 3; do
+            gh workflow run pages.yml --ref main
+            RUN_ID=""
+            for _ in $(seq 1 30); do
+              RUN_ID=$(gh run list --workflow pages.yml --branch main --commit "$SHA" --limit 1 --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)
+              [ -n "$RUN_ID" ] && [ "$RUN_ID" != "null" ] && break
+              sleep 10
+            done
+            if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+              echo "Attempt $attempt: could not find the deploy run for $SHA."
+            elif gh run watch "$RUN_ID" --exit-status; then
+              DEPLOYED=1
+              break
+            else
+              echo "Attempt $attempt: deploy run $RUN_ID failed; retrying."
+            fi
+            sleep 30
           done
-          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
-            echo "Could not find the deploy run for $SHA"; exit 1
+          if [ "$DEPLOYED" != "1" ]; then
+            echo "Deploy of $SHA failed after retries; investigate the Pages workflow."
+            exit 1
           fi
-          gh run watch "$RUN_ID" --exit-status
           echo "Deployed $SHA successfully." >> "$GITHUB_STEP_SUMMARY"
