@@ -69,6 +69,7 @@ export const CURATED = [
   { model: 'Kimi-K3', hardware: 'tpuv7', featured: true },
   { model: 'Muse-Spark-Open', hardware: 'mi355x', featured: true },
   { model: 'GLM-5.2', hardware: 'b300' },
+  { model: 'GLM-5.2', hardware: 'tpuv7' },
   { model: 'GLM-5.2', hardware: 'b200', featured: true },
   { model: 'GLM-5.2', hardware: 'mi355x' },
   { model: 'GLM-5.2', hardware: 'gb300' },
