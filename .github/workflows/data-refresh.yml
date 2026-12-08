@@ -11,6 +11,12 @@ on:
     - cron: '0 6 * * 1' # Mondays 06:00 UTC
   workflow_dispatch:
 
+# The report comments @-mention this user; GitHub emails them (at their
+# GitHub-configured address, via the default "Participating and @mentions"
+# email notifications) whenever the weekly refresh posts a report.
+env:
+  REPORT_MENTION: '@ashishkamra'
+
 permissions:
   contents: write
   pull-requests: write
@@ -132,4 +138,12 @@ jobs:
             echo "Deploy of $SHA failed after retries; investigate the Pages workflow."
             exit 1
           fi
+          gh pr comment data-refresh --body "$REPORT_MENTION weekly refresh **passed** validation, merged as $SHA and deployed. Full ledger in the PR description."
           echo "Deployed $SHA successfully." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report validation failure
+        if: steps.changes.outputs.changed == 'true' && steps.validate.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr comment data-refresh --body "$REPORT_MENTION weekly refresh **failed** validation — manual alignment needed; the checklist is in the PR description. Nothing was merged."

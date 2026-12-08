@@ -320,6 +320,14 @@ weekly PR's checks; the weekly run's own validate step is the real gate.
 Human-opened PRs validate normally. The Pages deploy step retries its
 dispatch, because Pages deployments fail transiently.
 
+Each week that produces a PR also posts one report comment on it (green
+after a successful deploy, red immediately on validation failure), leading
+with the `REPORT_MENTION` user from the workflow's `env` — GitHub emails
+that user the report at their GitHub-configured address through the default
+"Participating and @mentions" notifications. No-op weeks post nothing;
+change the mention by editing `REPORT_MENTION` in
+`.github/workflows/data-refresh.yml`.
+
 **Automatic — applied and auto-merged when validation is green:**
 
 - Price updates for existing model families, including in-family version
