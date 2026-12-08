@@ -1,4 +1,6 @@
 {
-  "missingFamilies": {},
-  "lastRun": "2026-12-06"
+  "missingFamilies": {
+    "Cohere Command A Plus": 1
+  },
+  "lastRun": "2026-12-07"
 }
