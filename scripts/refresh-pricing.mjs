@@ -46,7 +46,7 @@ const FAMILIES = [
   { label: 'Google Gemini Argon', pattern: /^google\/gemini-[\d.]+-argon$/, checked: false },
   { label: 'Google Gemini Flash', pattern: /^google\/gemini-[\d.]+-flash$/, checked: false },
   { label: 'xAI Grok', pattern: /^x-ai\/grok-[\d.]+$/, checked: false },
-  { label: 'Amazon Nova Premier', pattern: /^amazon\/nova-premier-v[\d.]+$/, checked: false },
+
   { label: 'Cohere Command A Plus', pattern: /^cohere\/command-a-plus$/, checked: false },
 ];
 
